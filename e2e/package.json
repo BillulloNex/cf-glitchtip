@@ -1,0 +1,15 @@
+{
+  "name": "beelogs-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end checks with the real Sentry SDKs against a deployed BeeLogs. Not part of CI.",
+  "scripts": {
+    "e2e": "node run.mjs"
+  },
+  "dependencies": {
+    "@sentry/browser": "11.24.0",
+    "@sentry/node": "11.24.0",
+    "esbuild": "^0.27.0",
+    "playwright": "1.65.2"
+  }
+}

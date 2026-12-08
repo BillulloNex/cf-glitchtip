@@ -1,0 +1,28 @@
+{
+  "name": "beelogs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudflare-native, Sentry-compatible error and log collector with an MCP server for coding agents",
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@10.34.5",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "pnpm --filter web build",
+    "deploy": "pnpm run build && wrangler d1 migrations apply beelogs --remote && wrangler deploy",
+    "typecheck": "tsc --noEmit && pnpm --filter web typecheck",
+    "test": "vitest run",
+    "cf-typegen": "wrangler types --env-interface CloudflareBindings src/worker-configuration.d.ts",
+    "project": "node scripts/project.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.0"
+  }
+}

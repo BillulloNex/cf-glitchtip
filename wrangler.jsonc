@@ -1,0 +1,61 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "beelogs",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "routes": [{ "pattern": "logs.beenex.company", "custom_domain": true }],
+
+  // Dashboard (built into web/dist). Ingest, API, OTLP and MCP paths always hit the Worker.
+  "assets": {
+    "directory": "web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/v1/*", "/mcp", "/mcp/*", "/health"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "beelogs",
+      "database_id": "f91a6e4c-d0ad-4b58-931c-3bb4bbcc7acf",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Raw envelopes, kept 30 days by the bucket lifecycle rule "raw-30d" on the raw/ prefix.
+  "r2_buckets": [{ "binding": "RAW", "bucket_name": "beelogs-raw" }],
+
+  "queues": {
+    "producers": [{ "binding": "INGEST_QUEUE", "queue": "beelogs-ingest" }],
+    "consumers": [
+      {
+        "queue": "beelogs-ingest",
+        "max_batch_size": 50,
+        "max_batch_timeout": 2,
+        "max_retries": 6,
+        "dead_letter_queue": "beelogs-ingest-dlq"
+      }
+    ]
+  },
+
+  // One limiter per project: rate limit, daily quota and drop counters.
+  "durable_objects": {
+    "bindings": [{ "name": "LIMITER", "class_name": "ProjectLimiter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ProjectLimiter"] }],
+
+  // Hourly retention sweep.
+  "triggers": { "crons": ["23 * * * *"] },
+
+  "vars": {
+    "PUBLIC_URL": "https://logs.beenex.company",
+    "LOG_RETENTION_DAYS": "30",
+    "EVENT_RETENTION_DAYS": "90",
+    "MAX_BODY_BYTES": "2097152",
+    "MAX_DECOMPRESSED_BYTES": "8388608",
+    "ARCHIVE_ALL": "false"
+  }
+}
