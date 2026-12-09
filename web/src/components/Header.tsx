@@ -2,13 +2,6 @@ import { Link } from "../router";
 import type { ThemeChoice } from "../theme";
 import { Wordmark } from "./ui";
 
-const NAV = [
-  { to: "/", label: "Overview", match: (p: string) => p === "/" },
-  { to: "/issues", label: "Issues", match: (p: string) => p.startsWith("/issues") },
-  { to: "/logs", label: "Logs", match: (p: string) => p.startsWith("/logs") },
-  { to: "/projects", label: "Projects", match: (p: string) => p.startsWith("/projects") },
-];
-
 export function ThemeToggle({ value, onChange }: { value: ThemeChoice; onChange: (c: ThemeChoice) => void }) {
   return (
     <div className="theme-toggle" role="group" aria-label="Theme">
@@ -36,47 +29,30 @@ export function ThemeToggle({ value, onChange }: { value: ThemeChoice; onChange:
   );
 }
 
-export function Header({
-  pathname,
-  theme,
-  onTheme,
-  onLogout,
-}: {
-  pathname: string;
-  theme: ThemeChoice;
-  onTheme: (c: ThemeChoice) => void;
-  onLogout: () => void;
-}) {
-  const nav = (
-    <ul>
-      {NAV.map((n) => (
-        <li key={n.to}>
-          <Link to={n.to} aria-current={n.match(pathname) ? "page" : undefined}>
-            {n.label}
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
+export function Header({ pathname }: { pathname: string }) {
+  const onSettings = pathname.startsWith("/settings");
+  const onHome = pathname === "/" || pathname.startsWith("/projects");
   return (
     <header className="top">
       <div className="header-bar">
-        <Link to="/" className="brand" aria-label="BeeLogs overview">
+        <Link to="/" className="brand" aria-label="BeeLogs projects">
           <Wordmark />
         </Link>
         <nav className="main-nav" aria-label="Main">
-          {nav}
+          <ul>
+            <li>
+              <Link to="/" aria-current={onHome ? "page" : undefined}>
+                Projects
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings" aria-current={onSettings ? "page" : undefined}>
+                Settings
+              </Link>
+            </li>
+          </ul>
         </nav>
-        <div className="header-actions">
-          <ThemeToggle value={theme} onChange={onTheme} />
-          <button type="button" className="header-button" onClick={onLogout}>
-            Log out
-          </button>
-        </div>
       </div>
-      <nav className="mobile-nav" aria-label="Main">
-        {nav}
-      </nav>
     </header>
   );
 }

@@ -11,6 +11,7 @@ import {
   getEvent,
   getIssue,
   getProject,
+  homeStats,
   InputError,
   issueTagSummary,
   latestEvent,
@@ -18,12 +19,16 @@ import {
   listIssues,
   listProjects,
   overview,
+  projectFeed,
+  projectStats,
   projectUsage,
   projectWithSnippets,
   resolveProjectId,
   searchLogs,
   setIssueStatus,
   updateProject,
+  type FeedKind,
+  type FeedStatus,
   type IssueSort,
 } from "../store/queries";
 
@@ -170,6 +175,40 @@ admin.get("/logs", async (c) => {
     limit: clampInt(c.req.query("limit"), 1, 500, 100),
   });
   return c.json({ logs });
+});
+
+// ---- dashboard
+
+const pick = <T extends string>(v: string | undefined, allowed: readonly T[], fallback: T): T =>
+  allowed.includes(v as T) ? (v as T) : fallback;
+
+/** Home screen: headline totals + one row per project. */
+admin.get("/home", async (c) => {
+  const since = parseSince(c.req.query("since") ?? "24h", Date.now() - 86_400_000);
+  return c.json(await homeStats(c.env, since));
+});
+
+/** Project screen: header stats (first page only) + merged issues/logs feed. */
+admin.get("/projects/:id/feed", async (c) => {
+  const id = await resolveProjectId(c.env, c.req.param("id"));
+  if (!id) return c.json({ error: "project not found" }, 404);
+  const sinceRaw = c.req.query("since") ?? "24h";
+  const since = sinceRaw === "all" ? null : parseSince(sinceRaw, Date.now() - 86_400_000);
+  const before = Number(c.req.query("before"));
+  const hasBefore = Number.isFinite(before) && before > 0;
+  const [feed, stats] = await Promise.all([
+    projectFeed(c.env, {
+      projectId: id,
+      since,
+      kind: pick(c.req.query("kind"), ["all", "errors", "warnings", "normal"] as const, "all") as FeedKind,
+      status: pick(c.req.query("status"), ["open", "resolved", "all"] as const, "open") as FeedStatus,
+      query: c.req.query("q")?.trim() || null,
+      before: hasBefore ? before : null,
+      limit: clampInt(c.req.query("limit"), 1, 200, 100),
+    }),
+    hasBefore ? Promise.resolve(null) : projectStats(c.env, since ?? 0, id).then((r) => r[0] ?? null),
+  ]);
+  return c.json({ ...feed, stats });
 });
 
 // ---- overview & stats

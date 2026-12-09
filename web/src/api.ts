@@ -4,7 +4,7 @@ export type Level = "fatal" | "error" | "warning" | "warn" | "info" | "debug" | 
 export type IssueStatus = "unresolved" | "resolved" | "ignored";
 
 export interface Issue {
-  id: number;
+  id: string;
   project_id: number;
   fingerprint: string;
   title: string;
@@ -26,31 +26,43 @@ export interface Issue {
   window_count?: number;
 }
 
-export interface OverviewProject {
+export interface ProjectStats {
   id: number;
   name: string;
-  events: number;
+  platform: string | null;
+  active: boolean;
+  openIssues: number;
+  newIssues: number;
+  regressions: number;
   errors: number;
-  errorsPerHour: number;
   logs: number;
-  acceptedBytes: number;
-  droppedItems: number;
-  droppedRequests: number;
-  dropped: Record<string, number>;
-  unresolvedIssues: number;
+  lastSeen: number | null;
+  rejected: number;
+  rejectedBy: Record<string, number>;
 }
 
-export interface Overview {
+export interface HomeStats {
   since: number;
-  countersSinceDay: string | null;
-  projects: OverviewProject[];
-  newIssues: Issue[];
-  regressions: Issue[];
-  topIssues: Issue[];
+  totals: {
+    openIssues: number;
+    newIssues: number;
+    regressions: number;
+    errors: number;
+    logs: number;
+    rejected: number;
+    projectsWithOpen: number;
+  };
+  projects: ProjectStats[];
 }
 
-export interface DailyStats {
-  days: { day: string; projects: Record<string, { events: number; logs: number; dropped: number }> }[];
+export type FeedItem =
+  | { type: "issue"; time: number; issue: Issue & { window_count: number } }
+  | { type: "log"; time: number; log: LogRow };
+
+export interface Feed {
+  items: FeedItem[];
+  nextBefore: number | null;
+  stats: ProjectStats | null;
 }
 
 export interface Snippet {
@@ -110,7 +122,7 @@ export interface Breadcrumb {
 
 export interface EventDetail {
   id: string;
-  issueId: number | null;
+  issueId: string | null;
   projectId: number;
   timestamp: number;
   level: Level | null;
@@ -129,17 +141,6 @@ export interface EventDetail {
   extra: unknown;
   sdk: unknown;
   raw: unknown;
-}
-
-export interface EventSummary {
-  id: string;
-  timestamp: number;
-  level: Level | null;
-  environment: string | null;
-  release: string | null;
-  title: string | null;
-  user: unknown;
-  url: string | null;
 }
 
 export interface LogRow {

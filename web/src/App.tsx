@@ -1,42 +1,34 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError, onUnauthorized } from "./api";
 import { Header, ThemeToggle } from "./components/Header";
-import { ErrorBox, Loading, Pattern } from "./components/ui";
+import { ErrorBox, Loading } from "./components/ui";
 import { resetProjects } from "./hooks";
-import { IssueDetailPage } from "./pages/IssueDetail";
-import { IssuesPage } from "./pages/Issues";
+import { HomePage } from "./pages/Home";
 import { LoginPage } from "./pages/Login";
-import { LogsPage } from "./pages/Logs";
-import { OverviewPage } from "./pages/Overview";
-import { ProjectDetailPage } from "./pages/ProjectDetail";
-import { ProjectsPage } from "./pages/Projects";
-import { Link, useLocation } from "./router";
-import { useTheme } from "./theme";
+import { ProjectPage } from "./pages/Project";
+import { SettingsPage } from "./pages/Settings";
+import { navigate, useLocation } from "./router";
+import { useTheme, type ThemeChoice } from "./theme";
 
 type Auth = "checking" | "in" | "out" | "error";
 
-function route(pathname: string): { key: string; node: ReactNode; title: string } {
+interface Shell {
+  theme: ThemeChoice;
+  onTheme: (c: ThemeChoice) => void;
+  onLogout: () => void;
+}
+
+/** Three screens: home (projects + headline), one project (feed), settings. */
+function route(pathname: string, shell: Shell): { key: string; node: ReactNode; title: string } | null {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/") return { key: "overview", node: <OverviewPage />, title: "Overview" };
-  if (path === "/issues") return { key: "issues", node: <IssuesPage />, title: "Issues" };
-  let m = /^\/issues\/([^/]+)$/.exec(path);
-  if (m?.[1]) return { key: `issue-${m[1]}`, node: <IssueDetailPage id={decodeURIComponent(m[1])} />, title: "Issue" };
-  if (path === "/logs") return { key: "logs", node: <LogsPage />, title: "Logs" };
-  if (path === "/projects") return { key: "projects", node: <ProjectsPage />, title: "Projects" };
-  m = /^\/projects\/([^/]+)$/.exec(path);
-  if (m?.[1]) return { key: `project-${m[1]}`, node: <ProjectDetailPage id={decodeURIComponent(m[1])} />, title: "Project" };
-  return {
-    key: "404",
-    title: "Not found",
-    node: (
-      <div className="not-found">
-        <h1>Not found.</h1>
-        <p>
-          Nothing lives at <code>{pathname}</code>. <Link to="/">Back to overview</Link>
-        </p>
-      </div>
-    ),
-  };
+  if (path === "/") return { key: "home", node: <HomePage />, title: "Projects" };
+  if (path === "/settings") return { key: "settings", node: <SettingsPage {...shell} />, title: "Settings" };
+  const m = /^\/projects\/([^/]+)$/.exec(path);
+  if (m?.[1]) {
+    const name = decodeURIComponent(m[1]);
+    return { key: `project-${name}`, node: <ProjectPage name={name} />, title: name };
+  }
+  return null;
 }
 
 export function App() {
@@ -67,11 +59,18 @@ export function App() {
     check();
   }, []);
 
-  const r = route(pathname);
+  const shell: Shell = { theme, onTheme: setTheme, onLogout: () => void logout() };
+  const r = route(pathname, shell);
+
+  // Old URLs (/issues, /logs, /projects) and typos go home.
+  const missing = r === null;
+  useEffect(() => {
+    if (missing) navigate("/", { replace: true });
+  }, [missing]);
 
   useEffect(() => {
-    document.title = auth === "in" ? `${r.title} · BeeLogs` : "BeeLogs";
-  }, [r.title, auth]);
+    document.title = auth === "in" && r ? `${r.title} · BeeLogs` : "BeeLogs";
+  }, [r?.title, auth]);
 
   async function logout() {
     try {
@@ -110,17 +109,10 @@ export function App() {
 
   return (
     <div className="app">
-      <Header pathname={pathname} theme={theme} onTheme={setTheme} onLogout={() => void logout()} />
-      <main className="container" key={r.key}>
-        {r.node}
+      <Header pathname={pathname} />
+      <main className="container" key={r?.key ?? "redirect"}>
+        {r?.node ?? <Loading />}
       </main>
-      <footer className="footer">
-        <Pattern />
-        <div className="footer-bottom">
-          <span className="status-ok">Collecting</span>
-          <span className="faint">BeeLogs · Sentry-compatible errors &amp; logs</span>
-        </div>
-      </footer>
     </div>
   );
 }

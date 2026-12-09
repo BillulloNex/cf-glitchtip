@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { iso, normalizeLevel, pretty, relative } from "../format";
+import { iso, pretty, relative } from "../format";
 import { useNow } from "../hooks";
 
 export function Wordmark() {
@@ -102,28 +102,6 @@ export function RelTime({ ms }: { ms: number | null | undefined }) {
     <time dateTime={iso(ms)} title={iso(ms)}>
       {relative(ms, Math.max(now, Date.now()))}
     </time>
-  );
-}
-
-export function LevelDot({ level }: { level: string | null | undefined }) {
-  const l = normalizeLevel(level);
-  return <span className="level-dot" data-level={l} title={l} aria-label={l} />;
-}
-
-export function LevelBadge({ level }: { level: string | null | undefined }) {
-  const l = normalizeLevel(level);
-  return (
-    <span className="level-badge" data-level={l}>
-      {l}
-    </span>
-  );
-}
-
-export function StatusBadge({ status }: { status: string }) {
-  return (
-    <span className="status-badge" data-status={status}>
-      {status}
-    </span>
   );
 }
 

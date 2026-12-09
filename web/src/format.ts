@@ -24,11 +24,6 @@ export function bytes(n: number | null | undefined): string {
   return `${trim(n / 1024 ** 3, 2)} GB`;
 }
 
-export function megabytes(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "–";
-  return `${trim(n / 1024 ** 2, n < 1024 ** 2 * 10 ? 2 : 1)} MB`;
-}
-
 export function iso(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
   return new Date(ms).toISOString();
@@ -61,13 +56,16 @@ export function dateTime(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** "2026-12-08" -> "DEC 08" */
-export function shortDay(day: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) return day;
-  return `${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[3]}`;
+/** Feed timestamp: "14:02:11" today, "Dec 07 14:02" before that (local time). */
+export function feedTime(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const t = new Date(now);
+  if (d.getFullYear() === t.getFullYear() && d.getMonth() === t.getMonth() && d.getDate() === t.getDate()) {
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  return `${MONTHS[d.getMonth()]} ${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function pretty(v: unknown): string {
@@ -83,23 +81,4 @@ export function normalizeLevel(l: string | null | undefined): string {
   if (s === "warning") return "warn";
   if (s === "critical") return "fatal";
   return s || "info";
-}
-
-export const PROJECT_COLORS = [
-  "#3b82f6",
-  "#f97316",
-  "#22c55e",
-  "#a855f7",
-  "#ec4899",
-  "#06b6d4",
-  "#eab308",
-  "#f43f5e",
-  "#84cc16",
-  "#8b5cf6",
-  "#14b8a6",
-  "#94a3b8",
-];
-
-export function colorAt(i: number): string {
-  return PROJECT_COLORS[i % PROJECT_COLORS.length] ?? "#94a3b8";
 }

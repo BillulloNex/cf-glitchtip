@@ -355,6 +355,8 @@ export interface LogFilter {
   query?: string | null;
   projectId?: number | null;
   level?: string | null;
+  /** Exact level set (overrides `level`). */
+  levels?: string[] | null;
   since?: number | null;
   until?: number | null;
   traceId?: string | null;
@@ -391,7 +393,10 @@ export async function searchLogs(env: Env, f: LogFilter): Promise<LogRowOut[]> {
     where.push("l.project_id = ?");
     params.push(f.projectId);
   }
-  if (f.level) {
+  if (f.levels?.length) {
+    where.push(`l.level IN (${f.levels.map(() => "?").join(",")})`);
+    params.push(...f.levels);
+  } else if (f.level) {
     const levels = levelsAtLeast(f.level);
     if (levels) {
       where.push(`l.level IN (${levels.map(() => "?").join(",")})`);
@@ -537,4 +542,200 @@ export async function overview(env: Env, since: number) {
     regressions: regressions.results,
     topIssues: topIssues.results,
   };
+}
+
+// ------------------------------------------------------------------ dashboard: home + project feed
+
+/** Limiter drops worth surfacing (data the app sent but we refused). Item-type drops are expected noise. */
+const LIMIT_DROPS = ["rate_limited", "quota_items", "quota_bytes", "inactive", "too_large"];
+
+export interface ProjectStats {
+  id: number;
+  name: string;
+  platform: string | null;
+  active: boolean;
+  /** Unresolved issues (all time). */
+  openIssues: number;
+  /** Issues first seen in the window. */
+  newIssues: number;
+  /** Unresolved issues that regressed in the window. */
+  regressions: number;
+  /** Error/fatal events + error/fatal log records in the window. */
+  errors: number;
+  /** Log records in the window. */
+  logs: number;
+  /** Newest event or log, any time. */
+  lastSeen: number | null;
+  /** Requests rejected by limits since the window's UTC day (rate limit, quota, paused, too large). */
+  rejected: number;
+  rejectedBy: Record<string, number>;
+}
+
+/** Per-project numbers for the dashboard home and project header. Indexed counts only. */
+export async function projectStats(env: Env, since: number, projectId?: number | null): Promise<ProjectStats[]> {
+  const where = projectId ? "WHERE p.id = ?2" : "";
+  const sql = `SELECT p.id, p.name, p.platform, p.active,
+    (SELECT COUNT(*) FROM issues i WHERE i.project_id = p.id AND i.status = 'unresolved') AS open_issues,
+    (SELECT COUNT(*) FROM issues i WHERE i.project_id = p.id AND i.first_seen >= ?1) AS new_issues,
+    (SELECT COUNT(*) FROM issues i WHERE i.project_id = p.id AND i.status = 'unresolved' AND i.regressed_at >= ?1) AS regressions,
+    (SELECT COUNT(*) FROM events e WHERE e.project_id = p.id AND e.timestamp >= ?1 AND e.level IN ('error','fatal')) AS error_events,
+    (SELECT COUNT(*) FROM logs l WHERE l.project_id = p.id AND l.timestamp >= ?1) AS logs,
+    (SELECT COUNT(*) FROM logs l WHERE l.project_id = p.id AND l.timestamp >= ?1 AND l.level IN ('error','fatal')) AS error_logs,
+    (SELECT MAX(i.last_seen) FROM issues i WHERE i.project_id = p.id) AS last_issue,
+    (SELECT MAX(l.timestamp) FROM logs l WHERE l.project_id = p.id) AS last_log
+    FROM projects p ${where} ORDER BY p.name`;
+  const stmt = projectId ? env.DB.prepare(sql).bind(since, projectId) : env.DB.prepare(sql).bind(since);
+  const drops = LIMIT_DROPS.map((r) => `dropped_requests.${r}`);
+  const dropSql = `SELECT project_id, metric, SUM(value) AS n FROM counters WHERE day >= ? AND metric IN (${drops.map(() => "?").join(",")})
+    ${projectId ? "AND project_id = ?" : ""} GROUP BY project_id, metric`;
+  const dropParams: unknown[] = [utcDay(since), ...drops, ...(projectId ? [projectId] : [])];
+  const [rows, dropRows] = await env.DB.batch([stmt, env.DB.prepare(dropSql).bind(...dropParams)]);
+  type Row = {
+    id: number;
+    name: string;
+    platform: string | null;
+    active: number;
+    open_issues: number;
+    new_issues: number;
+    regressions: number;
+    error_events: number;
+    logs: number;
+    error_logs: number;
+    last_issue: number | null;
+    last_log: number | null;
+  };
+  const rejected = new Map<number, Record<string, number>>();
+  for (const r of dropRows!.results as { project_id: number; metric: string; n: number }[]) {
+    const m = rejected.get(r.project_id) ?? {};
+    m[r.metric.slice("dropped_requests.".length)] = r.n;
+    rejected.set(r.project_id, m);
+  }
+  return (rows!.results as Row[]).map((r) => {
+    const by = rejected.get(r.id) ?? {};
+    const last = Math.max(r.last_issue ?? 0, r.last_log ?? 0);
+    return {
+      id: r.id,
+      name: r.name,
+      platform: r.platform,
+      active: r.active === 1,
+      openIssues: r.open_issues,
+      newIssues: r.new_issues,
+      regressions: r.regressions,
+      errors: r.error_events + r.error_logs,
+      logs: r.logs,
+      lastSeen: last > 0 ? last : null,
+      rejected: Object.values(by).reduce((a, b) => a + b, 0),
+      rejectedBy: by,
+    };
+  });
+}
+
+export async function homeStats(env: Env, since: number) {
+  const projects = await projectStats(env, since);
+  const sum = (k: "openIssues" | "newIssues" | "regressions" | "errors" | "logs" | "rejected") =>
+    projects.reduce((a, p) => a + p[k], 0);
+  return {
+    since,
+    totals: {
+      openIssues: sum("openIssues"),
+      newIssues: sum("newIssues"),
+      regressions: sum("regressions"),
+      errors: sum("errors"),
+      logs: sum("logs"),
+      rejected: sum("rejected"),
+      projectsWithOpen: projects.filter((p) => p.openIssues > 0).length,
+    },
+    projects,
+  };
+}
+
+export type FeedKind = "all" | "errors" | "warnings" | "normal";
+export type FeedStatus = "open" | "resolved" | "all";
+
+export interface FeedFilter {
+  projectId: number;
+  since: number | null;
+  kind: FeedKind;
+  status: FeedStatus;
+  query: string | null;
+  before: number | null;
+  limit: number;
+}
+
+export type FeedItem =
+  | { type: "issue"; time: number; issue: IssueRow & { window_count: number } }
+  | { type: "log"; time: number; log: LogRowOut };
+
+const ISSUE_LEVELS: Record<Exclude<FeedKind, "all">, string> = {
+  errors: "(level IS NULL OR level IN ('error','fatal'))",
+  warnings: "level IN ('warning','warn')",
+  normal: "(level IS NOT NULL AND level NOT IN ('error','fatal','warning','warn'))",
+};
+
+const LOG_LEVELS: Record<Exclude<FeedKind, "all">, string[]> = {
+  errors: ["error", "fatal"],
+  warnings: ["warn"],
+  normal: ["trace", "debug", "info"],
+};
+
+/**
+ * One project's activity, newest first: issues (by last_seen) merged with log records. Logs have
+ * no status, so they are left out when only resolved issues are asked for. Cursor: `before` (ms).
+ */
+export async function projectFeed(env: Env, f: FeedFilter): Promise<{ items: FeedItem[]; nextBefore: number | null }> {
+  const limit = Math.min(Math.max(f.limit, 1), 200);
+  const where = ["project_id = ?"];
+  const params: unknown[] = [f.projectId];
+  if (f.status === "open") where.push("status = 'unresolved'");
+  else if (f.status === "resolved") where.push("status IN ('resolved','ignored')");
+  if (f.since) {
+    where.push("last_seen >= ?");
+    params.push(f.since);
+  }
+  if (f.before) {
+    where.push("last_seen < ?");
+    params.push(f.before);
+  }
+  if (f.kind !== "all") where.push(ISSUE_LEVELS[f.kind]);
+  if (f.query) {
+    where.push("(title LIKE ? OR culprit LIKE ?)");
+    params.push(`%${f.query}%`, `%${f.query}%`);
+  }
+  const issuesP = env.DB.prepare(`SELECT * FROM issues WHERE ${where.join(" AND ")} ORDER BY last_seen DESC LIMIT ?`)
+    .bind(...params, limit)
+    .all<IssueRow>();
+  const logsP =
+    f.status === "resolved"
+      ? Promise.resolve([] as LogRowOut[])
+      : searchLogs(env, {
+          projectId: f.projectId,
+          query: f.query,
+          levels: f.kind === "all" ? null : LOG_LEVELS[f.kind],
+          since: f.since,
+          until: f.before,
+          limit,
+        });
+  const [issues, logs] = await Promise.all([issuesP.then((r) => r.results), logsP]);
+
+  // Occurrences inside the window, for the issues on this page.
+  const windowCounts = new Map<string, number>();
+  if (f.since && issues.length) {
+    const ids = issues.map((i) => i.id);
+    const r = await env.DB.prepare(
+      `SELECT issue_id, COUNT(*) AS n FROM events WHERE issue_id IN (${ids.map(() => "?").join(",")}) AND timestamp >= ? GROUP BY issue_id`,
+    )
+      .bind(...ids, f.since)
+      .all<{ issue_id: string; n: number }>();
+    for (const row of r.results) windowCounts.set(row.issue_id, row.n);
+  }
+
+  const merged: FeedItem[] = [
+    ...issues.map(
+      (i): FeedItem => ({ type: "issue", time: i.last_seen, issue: { ...i, window_count: f.since ? (windowCounts.get(i.id) ?? 0) : i.count } }),
+    ),
+    ...logs.map((l): FeedItem => ({ type: "log", time: l.timestamp, log: l })),
+  ].sort((a, b) => b.time - a.time);
+  const items = merged.slice(0, limit);
+  const more = issues.length === limit || logs.length === limit || merged.length > limit;
+  return { items, nextBefore: more && items.length ? items[items.length - 1]!.time : null };
 }

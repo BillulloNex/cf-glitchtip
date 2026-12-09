@@ -32,8 +32,9 @@ const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-0
 
 const INSTRUCTIONS = `BeeLogs collects errors (Sentry SDK events grouped into issues) and logs for Thomas's apps.
 Start with overview (what broke recently), then list_issues / get_issue for stack traces and breadcrumbs,
-and search_logs for surrounding log lines. Mark fixed issues with resolve_issue; a resolved issue that
-recurs comes back as unresolved (regressed). Times accept "15m", "24h", "7d" or ISO dates.`;
+and search_logs for surrounding log lines. After shipping a fix, mark issues resolved with set_issue_status
+(several ids at once is fine); a resolved issue that recurs comes back as unresolved (regressed).
+Times accept "15m", "24h", "7d" or ISO dates.`;
 
 type Args = Record<string, unknown>;
 
@@ -74,7 +75,12 @@ const TOOLS: Tool[] = [
       const since = parseSince(str(a.since) ?? "24h", Date.now() - 86_400_000);
       const o = await overview(env, since);
       const names = new Map(o.projects.map((p) => [p.id, p.name]));
-      const lines: string[] = [`overview since ${iso(since)} (${ago(since)}); counters by UTC day from ${o.countersSinceDay}`, ""];
+      const open = o.projects.reduce((n, p) => n + p.unresolvedIssues, 0);
+      const lines: string[] = [
+        `open (unresolved) issues: ${open}; new in window: ${o.newIssues.length}; regressions in window: ${o.regressions.length}`,
+        `overview since ${iso(since)} (${ago(since)}); counters by UTC day from ${o.countersSinceDay}`,
+        "",
+      ];
       lines.push("projects:");
       for (const p of o.projects) {
         const drops = Object.entries(p.dropped)
@@ -258,33 +264,30 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "resolve_issue",
-    description: "Mark an issue resolved (e.g. after shipping a fix). If it happens again it reopens as a regression.",
-    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-    async run(env, a) {
-      const i = await setIssueStatus(env, String(a.id ?? ""), "resolved");
-      if (!i) throw new ToolError(`issue ${String(a.id)} not found`);
-      return `resolved ${i.id}: ${i.title}`;
+    name: "set_issue_status",
+    description:
+      'Mark one or more issues resolved (fixed), unresolved (reopen) or ignored (noise, stays quiet if it recurs). A resolved issue that happens again reopens as a regression. Pass ids from list_issues/overview.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100, description: "Issue ids (16 hex chars)." },
+        status: { type: "string", enum: ["resolved", "unresolved", "ignored"] },
+      },
+      required: ["ids", "status"],
     },
-  },
-  {
-    name: "ignore_issue",
-    description: "Mark an issue ignored (noise). It stays ignored even if it recurs.",
-    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+    annotations: { idempotentHint: true },
     async run(env, a) {
-      const i = await setIssueStatus(env, String(a.id ?? ""), "ignored");
-      if (!i) throw new ToolError(`issue ${String(a.id)} not found`);
-      return `ignored ${i.id}: ${i.title}`;
-    },
-  },
-  {
-    name: "unresolve_issue",
-    description: "Set an issue back to unresolved.",
-    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-    async run(env, a) {
-      const i = await setIssueStatus(env, String(a.id ?? ""), "unresolved");
-      if (!i) throw new ToolError(`issue ${String(a.id)} not found`);
-      return `unresolved ${i.id}: ${i.title}`;
+      const status = str(a.status);
+      if (!status || !["resolved", "unresolved", "ignored"].includes(status)) throw new ToolError("status must be resolved, unresolved or ignored");
+      const raw = Array.isArray(a.ids) ? a.ids : typeof a.ids === "string" ? a.ids.split(/[\s,]+/) : a.id !== undefined ? [a.id] : [];
+      const ids = [...new Set(raw.map((v) => String(v).trim()).filter(Boolean))].slice(0, 100);
+      if (!ids.length) throw new ToolError("ids is required");
+      const out: string[] = [];
+      for (const id of ids) {
+        const i = await setIssueStatus(env, id, status);
+        out.push(i ? `${status} ${i.id}: ${i.title}` : `not found: ${id}`);
+      }
+      return out.join("\n");
     },
   },
   {

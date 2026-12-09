@@ -1,85 +1,25 @@
+// Project configuration pieces used by the Settings screen: new project, setup snippet, usage,
+// limits/retention form and delete.
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Project, type ProjectUsage } from "../api";
-import { CodeBlock, CopyButton, Empty, ErrorBox, FilterGroup, Loading, PageHead, RelTime, Section, Select } from "../components/ui";
 import { bytes, full } from "../format";
-import { errorMessage, invalidateProjects, useApi } from "../hooks";
-import { Link, navigate } from "../router";
-import { NAME_RE, PLATFORMS } from "./Projects";
+import { errorMessage, invalidateProjects } from "../hooks";
+import { navigate } from "../router";
+import { CodeBlock, Empty, FilterGroup, Select } from "./ui";
 
-interface ProjectResponse {
-  project: Project;
-  usage: ProjectUsage | null;
-}
+export const PLATFORMS = [
+  { value: "browser", label: "Browser (JS)" },
+  { value: "react", label: "React" },
+  { value: "nextjs", label: "Next.js" },
+  { value: "node", label: "Node.js" },
+  { value: "python", label: "Python" },
+  { value: "cloudflare", label: "Cloudflare Workers" },
+  { value: "otlp", label: "OpenTelemetry (OTLP)" },
+];
 
-export function ProjectDetailPage({ id }: { id: string }) {
-  const { data, error, reload, setData } = useApi<ProjectResponse>(`/api/v1/projects/${encodeURIComponent(id)}`);
+export const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 
-  if (error && !data) {
-    return (
-      <>
-        <Back />
-        <Section>
-          <ErrorBox error={error} onRetry={reload} />
-        </Section>
-      </>
-    );
-  }
-  if (!data) return <Loading />;
-
-  const { project, usage } = data;
-  const update = (p: Project) => {
-    setData({ ...data, project: { ...p, snippets: p.snippets ?? project.snippets } });
-    invalidateProjects();
-  };
-
-  return (
-    <>
-      <Back />
-      <PageHead title={project.name}>
-        {project.platform ?? "No platform"} · {project.active ? "active" : <span className="text-warn">paused</span>} · created{" "}
-        <RelTime ms={project.createdAt} />
-      </PageHead>
-
-      <Section title="DSN." description="Point any Sentry SDK here.">
-        <div className="dsn-line dsn-line-large">
-          <code className="dsn" title={project.dsn}>
-            {project.dsn}
-          </code>
-          <CopyButton text={project.dsn} label="Copy DSN" />
-        </div>
-        <p className="faint small">
-          Public key <code>{project.publicKey}</code>
-        </p>
-      </Section>
-
-      <Section title="Setup." description="Install and initialise the SDK.">
-        <Snippets project={project} />
-      </Section>
-
-      <Section title="Usage." description="Current minute and day against this project's limits." actions={<ResetQuota id={project.id} onDone={reload} />}>
-        <UsageView usage={usage} />
-      </Section>
-
-      <Section title="Settings." description="Limits, retention and ingest switch.">
-        <SettingsForm project={project} onSaved={update} />
-      </Section>
-
-      <Section title="Danger zone." description="Deleting removes the project and all of its data.">
-        <DeleteProject project={project} />
-      </Section>
-    </>
-  );
-}
-
-function Back() {
-  return (
-    <div className="back-link">
-      <Link to="/projects">← Projects</Link>
-    </div>
-  );
-}
-
-function Snippets({ project }: { project: Project }) {
+export function Snippets({ project }: { project: Project }) {
   const snippets = project.snippets ?? [];
   const [tab, setTab] = useState(snippets[0]?.id ?? "");
   useEffect(() => {
@@ -130,7 +70,7 @@ function Meter({ label, used, limit, fmt }: { label: string; used: number; limit
   );
 }
 
-function UsageView({ usage }: { usage: ProjectUsage | null }) {
+export function UsageView({ usage }: { usage: ProjectUsage | null }) {
   if (!usage) return <Empty>No usage recorded yet.</Empty>;
   return (
     <div className="meters">
@@ -142,7 +82,7 @@ function UsageView({ usage }: { usage: ProjectUsage | null }) {
   );
 }
 
-function ResetQuota({ id, onDone }: { id: number; onDone: () => void }) {
+export function ResetQuota({ id, onDone }: { id: number; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function reset() {
@@ -176,7 +116,7 @@ function numOrNull(s: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : NaN;
 }
 
-function SettingsForm({ project, onSaved }: { project: Project; onSaved: (p: Project) => void }) {
+export function SettingsForm({ project, onSaved }: { project: Project; onSaved: (p: Project) => void }) {
   const init = () => ({
     name: project.name,
     platform: project.platform ?? "",
@@ -335,7 +275,7 @@ function SettingsForm({ project, onSaved }: { project: Project; onSaved: (p: Pro
   );
 }
 
-function DeleteProject({ project }: { project: Project }) {
+export function DeleteProject({ project }: { project: Project }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -349,7 +289,7 @@ function DeleteProject({ project }: { project: Project }) {
     try {
       await api(`/api/v1/projects/${project.id}`, { method: "DELETE" });
       invalidateProjects();
-      navigate("/projects");
+      navigate("/settings", { replace: true });
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -366,6 +306,60 @@ function DeleteProject({ project }: { project: Project }) {
       </label>
       <button type="submit" className="btn btn-danger" disabled={!match || busy}>
         {busy ? "Deleting…" : "Delete project and all data"}
+      </button>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+export function NewProjectForm() {
+  const [name, setName] = useState("");
+  const [platform, setPlatform] = useState("browser");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const valid = NAME_RE.test(name);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid) {
+      setError("Name must be lowercase and match ^[a-z0-9][a-z0-9._-]{0,62}$");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ project: Project }>("/api/v1/projects", { method: "POST", body: { name, platform } });
+      invalidateProjects();
+      navigate(`/settings?project=${encodeURIComponent(r.project.name)}`, { keepScroll: true });
+      setName("");
+      setBusy(false);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="inline-form" onSubmit={(e) => void submit(e)}>
+      <label className="field">
+        <span className="field-label">Name</span>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value.toLowerCase())}
+          placeholder="my-app"
+          maxLength={63}
+          spellCheck={false}
+          autoCapitalize="off"
+          aria-invalid={name && !valid ? true : undefined}
+        />
+      </label>
+      <Select label="Platform" value={platform} options={PLATFORMS} onChange={setPlatform} />
+      <button type="submit" className="btn btn-primary" disabled={busy || !valid}>
+        {busy ? "Creating…" : "Create project"}
       </button>
       {error ? (
         <p className="form-error" role="alert">

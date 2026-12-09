@@ -15,7 +15,8 @@ Sentry-compatible error + log collector on Cloudflare Workers. Read `README.md` 
 - `src/mcp/server.ts`: stateless MCP JSON-RPC server; add tools to `TOOLS`
 - `src/api/routes.ts`: REST API; `src/auth.ts`: admin token + session cookie
 - `migrations/`: D1 schema (add new numbered files; never edit applied ones)
-- `web/`: React + Vite dashboard (hand-written CSS in the OpenCode data-page style; no router lib)
+- `web/`: React + Vite dashboard, three screens only: Home, Project feed, Settings (hand-written CSS
+  in the OpenCode data-page style; no router lib). Keep it that small.
 - `e2e/`: real-SDK end-to-end run against the deployed URL (`node e2e/run.mjs --limiter`)
 - `scripts/project.mjs`: CLI to create/list/delete projects and print snippets
 

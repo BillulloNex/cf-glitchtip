@@ -56,9 +56,19 @@ parity chase.
   `unresolved` and gets `regressed_at`. Duplicate `event_id`s (SDK retries) are skipped, so counts stay exact.
 - **logs**: Sentry `log` items and OTLP log records, with FTS5 full-text search on the message.
 
-**Dashboard** (`web/`, served by the same Worker): Overview (events/day stacked by project, top
-issues, per-project errors/logs/dropped), Issues + issue detail (stack trace, breadcrumbs, tags,
-events), Logs search, Projects (DSN, snippets, limits). Login with the admin token (HttpOnly cookie).
+**Dashboard** (`web/`, served by the same Worker), three screens:
+
+- **Home** (`/`): the number that matters, open (unresolved) errors across all projects, plus a row per
+  project with open/new errors, error events and log lines in the last 24h, last event, and a warning
+  when limits rejected data.
+- **Project** (`/projects/<name>`): one feed of errors (grouped issues) and log lines, newest first.
+  Filters: time (1H/24H/7D/30D/All), type (All/Errors/Warnings/Normal, by level), error status
+  (Open/Resolved/Any) and text search. Click an error for its stack trace and breadcrumbs; Resolve/Reopen
+  inline.
+- **Settings** (`/settings`): create projects, DSN + setup snippets, usage, limits/retention, pause,
+  delete; MCP setup for agents; theme and log out.
+
+Login with the admin token (HttpOnly cookie).
 
 ## Add an app
 
@@ -195,13 +205,13 @@ Tools (compact text output, ids first):
 
 | Tool | Purpose |
 | --- | --- |
-| `overview(since="24h")` | Per-project events/errors/logs/dropped, new issues, regressions, top issues |
+| `overview(since="24h")` | Open errors, new issues, regressions, per-project counts and drops, top issues |
 | `list_projects()` | Projects, DSNs, limits |
 | `list_issues(project?, status?, since?, sort?, query?, limit?)` | Grouped issues (default: unresolved, newest) |
 | `get_issue(id)` | Issue + latest event: exception chain, in-app frames with source context, breadcrumbs, tags, contexts |
 | `list_events(issue_id)` / `get_event(id)` | Individual events |
 | `search_logs(query?, project?, level?, since?, trace_id?, limit?)` | FTS search; `level: "warn+"` = warn and above |
-| `resolve_issue(id)` / `ignore_issue(id)` / `unresolve_issue(id)` | Triage |
+| `set_issue_status(ids[], status)` | Triage one or many: `resolved`, `unresolved` (reopen) or `ignored` |
 | `create_project(name, platform?)` | Onboard an app; returns DSN + snippet |
 
 ## Limits
@@ -262,7 +272,8 @@ Per project and UTC day in the `counters` table (overview, dashboard, MCP `overv
 All under `/api/v1`, `Authorization: Bearer <admin token>` (or the dashboard cookie):
 `GET/POST /projects`, `GET/PATCH/DELETE /projects/:id` (id or name), `POST /projects/:id/reset-quota`,
 `GET /issues`, `GET/PATCH /issues/:id`, `GET /issues/:id/events`, `GET /events/:id`, `GET /logs`,
-`GET /overview?since=24h`, `GET /stats/daily?days=30`.
+`GET /overview?since=24h`, `GET /stats/daily?days=30`. Dashboard: `GET /home?since=24h`,
+`GET /projects/:id/feed?since=24h&kind=all|errors|warnings|normal&status=open|resolved|all&q=&before=`.
 
 ## Development and deploy
 
