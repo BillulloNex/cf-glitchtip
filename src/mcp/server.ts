@@ -6,11 +6,13 @@
  */
 import type { Context } from "hono";
 import { bearerToken, checkToken } from "../auth";
-import { publicUrl, type Env } from "../env";
-import { clampInt, parseSince } from "../lib/util";
+import { intVar, publicUrl, type Env } from "../env";
+import { clampInt, parseSince, utcDay } from "../lib/util";
 import { snippetsFor } from "../snippets";
+import { guide, GUIDE_TOPICS, instructions, type GuideTopic } from "./guide";
 import { ago, eventDetail, eventText, iso, issueLine, logLine } from "../store/format";
 import {
+  counters,
   createProject,
   getEvent,
   getIssue,
@@ -20,21 +22,22 @@ import {
   listEvents,
   listIssues,
   listProjects,
+  getProject,
   overview,
+  projectStats,
+  projectUsage,
   resolveProjectId,
   searchLogs,
   setIssueStatus,
+  updateProject,
   type IssueSort,
+  type ProjectInput,
+  type ProjectView,
 } from "../store/queries";
 
-const SERVER_INFO = { name: "beelogs", version: "0.1.0" };
+const SERVER_INFO = { name: "beelogs", version: "0.2.0" };
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS = `BeeLogs collects errors (Sentry SDK events grouped into issues) and logs for Thomas's apps.
-Start with overview (what broke recently), then list_issues / get_issue for stack traces and breadcrumbs,
-and search_logs for surrounding log lines. After shipping a fix, mark issues resolved with set_issue_status
-(several ids at once is fine); a resolved issue that recurs comes back as unresolved (regressed).
-Times accept "15m", "24h", "7d" or ISO dates.`;
 
 type Args = Record<string, unknown>;
 
@@ -59,6 +62,24 @@ async function projectArg(env: Env, v: unknown): Promise<number | null> {
   const id = await resolveProjectId(env, v);
   if (!id) throw new ToolError(`project "${String(v)}" not found (use list_projects)`);
   return id;
+}
+
+const PLATFORMS = ["browser", "react", "nextjs", "node", "python", "cloudflare", "otlp"];
+
+/** Install command + snippet for one platform, with the project's real DSN. */
+function setupText(env: Env, p: ProjectView, platform?: string): string {
+  if (!p.dsn || !p.publicKey) return "(no active DSN key for this project)";
+  const snippets = snippetsFor(p.dsn, publicUrl(env), p.publicKey);
+  const wanted = platform ?? p.platform ?? "node";
+  const s = snippets.find((x) => x.id === wanted) ?? snippets.find((x) => x.id === "node")!;
+  return [
+    `setup (${s.label}):`,
+    s.install,
+    "",
+    s.code,
+    "",
+    `other platforms: ${snippets.map((x) => x.id).filter((x) => x !== s.id).join(", ")} (pass platform)`,
+  ].join("\n");
 }
 
 const sinceProp = { type: "string", description: 'Time window start: "30m", "24h", "7d", or an ISO timestamp.' };
@@ -106,7 +127,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "list_projects",
-    description: "List projects with their numeric id, DSN and limits.",
+    description: "List projects with their numeric id, DSN and limits. get_project has usage, drops and the setup snippet for one.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
     async run(env) {
@@ -243,6 +264,7 @@ const TOOLS: Tool[] = [
         project: projectProp,
         level: { type: "string", description: 'trace|debug|info|warn|error|fatal, optionally with "+" for that level and above.' },
         since: { ...sinceProp, default: "24h" },
+        until: { type: "string", description: "Only logs before this time (same formats as since). Use with since to read the logs around an error." },
         trace_id: { type: "string" },
         limit: { type: "integer", default: 50, minimum: 1, maximum: 500 },
       },
@@ -255,6 +277,7 @@ const TOOLS: Tool[] = [
         projectId,
         level: str(a.level) ?? null,
         since: parseSince(str(a.since) ?? "24h", Date.now() - 86_400_000),
+        until: str(a.until) ? parseSince(str(a.until), Date.now()) : null,
         traceId: str(a.trace_id) ?? null,
         limit: clampInt(a.limit, 1, 500, 50),
       });
@@ -293,23 +316,144 @@ const TOOLS: Tool[] = [
   {
     name: "create_project",
     description:
-      "Create a project for a new app and get its DSN plus a setup snippet. platform: browser|react|nextjs|node|python|cloudflare|otlp.",
+      "Create a project for a new app and get its DSN plus the setup snippet for its platform. Call list_projects first and reuse an existing project. Read guide(\"add_app\") for the full setup steps.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "lowercase name, e.g. my-app-web" },
-        platform: { type: "string", enum: ["browser", "react", "nextjs", "node", "python", "cloudflare", "otlp"] },
+        name: { type: "string", description: "Lowercase app name (a-z 0-9 . _ -), one per deployable, e.g. beehive or shop-api." },
+        platform: { type: "string", enum: PLATFORMS },
       },
-      required: ["name"],
+      required: ["name", "platform"],
     },
     async run(env, a) {
-      const p = await createProject(env, { name: a.name, platform: a.platform });
-      const snippet = snippetsFor(p.dsn!, publicUrl(env), p.publicKey!).find((s) => s.id === (str(a.platform) ?? "node"));
+      let p: ProjectView;
+      try {
+        p = await createProject(env, { name: a.name, platform: a.platform });
+      } catch (err) {
+        if (err instanceof InputError && /already exists/.test(err.message)) {
+          throw new ToolError(`${err.message}; use get_project("${String(a.name).trim().toLowerCase()}", platform) for its DSN and setup snippet`);
+        }
+        throw err;
+      }
       return [
         `created project ${p.name} (id ${p.id})`,
         `DSN: ${p.dsn}`,
-        snippet ? `\n${snippet.install}\n\n${snippet.code}` : "",
+        `dashboard: ${publicUrl(env)}/projects/${p.name}`,
+        "",
+        setupText(env, p, str(a.platform)),
+        "",
+        `next: add this to the app, report errors the app catches itself, ship, then trigger a test error and check list_issues(project: "${p.name}", since: "10m"). Details: guide("add_app").`,
       ].join("\n");
+    },
+  },
+  {
+    name: "get_project",
+    description:
+      "One project: DSN, ingest on/off, limits, retention, usage this minute and today, last-24h counts, drops by reason, and the setup snippet for a platform. Use it to set up an existing project or to find out why data is missing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Project name or numeric id." },
+        platform: { type: "string", enum: PLATFORMS, description: "Snippet to include. Default: the project's platform." },
+      },
+      required: ["project"],
+    },
+    annotations: { readOnlyHint: true },
+    async run(env, a) {
+      const id = await projectArg(env, a.project);
+      if (!id) throw new ToolError("project is required");
+      const p = await getProject(env, id);
+      if (!p) throw new ToolError(`project "${String(a.project)}" not found (use list_projects)`);
+      const since = Date.now() - 86_400_000;
+      const [stats, usage, rows] = await Promise.all([
+        projectStats(env, since, id).then((r) => r[0]),
+        projectUsage(env, id).catch(() => null),
+        counters(env, utcDay(since), id),
+      ]);
+      const drops = new Map<string, number>();
+      for (const r of rows) if (r.metric.startsWith("dropped_")) drops.set(r.metric, (drops.get(r.metric) ?? 0) + r.value);
+      const mib = (n: number) => (n < 1048576 ? `${Math.round(n / 1024)} KB` : `${Math.round((n / 1048576) * 10) / 10} MiB`);
+      const lines = [
+        `${p.name} (id ${p.id})${p.platform ? `, platform ${p.platform}` : ""}, ingest ${p.active ? "on" : "PAUSED (rejects everything)"}`,
+        `DSN: ${p.dsn}`,
+        `dashboard: ${publicUrl(env)}/projects/${p.name}`,
+        `limits: ${p.limits.ratePerMin}/min, ${p.limits.dailyItems} records/day, ${mib(p.limits.dailyBytes)}/day`,
+        `retention: logs ${p.retention.logDays ? `${p.retention.logDays} days` : `${intVar(env.LOG_RETENTION_DAYS, 30)} days (default)`}, events ${p.retention.eventDays ? `${p.retention.eventDays} days` : `${intVar(env.EVENT_RETENTION_DAYS, 90)} days (default)`}`,
+      ];
+      if (usage) {
+        lines.push(
+          `usage: ${usage.minute.items}/${p.limits.ratePerMin} this minute; today (UTC ${usage.day.day}) ${usage.day.items}/${p.limits.dailyItems} records, ${mib(usage.day.bytes)}/${mib(p.limits.dailyBytes)}`,
+        );
+      }
+      if (stats) {
+        lines.push(
+          `last 24h: open errors ${stats.openIssues}, new ${stats.newIssues}, error events ${stats.errors}, logs ${stats.logs}; last event ${stats.lastSeen ? `${iso(stats.lastSeen)} (${ago(stats.lastSeen)})` : "never"}`,
+        );
+      }
+      const dropText = [...drops.entries()]
+        .filter(([, n]) => n > 0)
+        .sort((x, y) => y[1] - x[1])
+        .map(([k, n]) => `${k.replace("dropped_", "")}=${n}`)
+        .join(", ");
+      lines.push(`drops since ${utcDay(since)} UTC: ${dropText || "none"}`);
+      lines.push("", setupText(env, p, str(a.platform)));
+      return lines.join("\n");
+    },
+  },
+  {
+    name: "update_project",
+    description:
+      "Change a project's ingest switch, limits, retention or platform. Pausing ingest (active: false) makes the DSN reject everything. Only send the fields to change.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "Project name or numeric id." },
+        active: { type: "boolean", description: "Ingest on (true) or paused (false)." },
+        rate_limit_per_min: { type: "integer", minimum: 1 },
+        daily_quota_items: { type: "integer", minimum: 1 },
+        daily_quota_mb: { type: "number", exclusiveMinimum: 0 },
+        log_retention_days: { type: ["integer", "null"], minimum: 1, description: "null = server default" },
+        event_retention_days: { type: ["integer", "null"], minimum: 1, description: "null = server default" },
+        platform: { type: "string", enum: PLATFORMS },
+        reset_quota_today: { type: "boolean", description: "Zero today's counted usage so a project that hit its daily quota accepts data again." },
+      },
+      required: ["project"],
+    },
+    async run(env, a) {
+      const id = await projectArg(env, a.project);
+      if (!id) throw new ToolError("project is required");
+      const input: ProjectInput = {};
+      if (a.active !== undefined) input.active = a.active === true || a.active === "true";
+      if (a.rate_limit_per_min !== undefined) input.rateLimitPerMin = a.rate_limit_per_min;
+      if (a.daily_quota_items !== undefined) input.dailyQuotaItems = a.daily_quota_items;
+      if (a.daily_quota_mb !== undefined) input.dailyQuotaBytes = Math.round(Number(a.daily_quota_mb) * 1048576);
+      if (a.log_retention_days !== undefined) input.logRetentionDays = a.log_retention_days;
+      if (a.event_retention_days !== undefined) input.eventRetentionDays = a.event_retention_days;
+      if (a.platform !== undefined) input.platform = a.platform;
+      const reset = a.reset_quota_today === true || a.reset_quota_today === "true";
+      if (!Object.keys(input).length && !reset) throw new ToolError("nothing to change: pass at least one field");
+      const p = Object.keys(input).length ? await updateProject(env, id, input) : await getProject(env, id);
+      if (reset) await env.LIMITER.get(env.LIMITER.idFromName(String(id))).resetDay(id);
+      if (!p) throw new ToolError(`project "${String(a.project)}" not found`);
+      return [
+        `updated ${p.name} (id ${p.id}): ingest ${p.active ? "on" : "paused"}, ${p.limits.ratePerMin}/min, ${p.limits.dailyItems} records/day, ${Math.round(p.limits.dailyBytes / 1048576)} MiB/day`,
+        `retention: logs ${p.retention.logDays ?? "default"}, events ${p.retention.eventDays ?? "default"}${reset ? "; today's quota reset" : ""}`,
+      ].join("\n");
+    },
+  },
+  {
+    name: "guide",
+    description:
+      "The BeeLogs manual for agents: concepts and tools (start), adding an app with per-platform SDK setup (add_app), reading errors and logs and search syntax (check), the fix-and-resolve workflow (triage), missing data (troubleshoot), limits/retention/grouping (limits), or everything (all).",
+    inputSchema: {
+      type: "object",
+      properties: { topic: { type: "string", enum: [...GUIDE_TOPICS], default: "all" } },
+    },
+    annotations: { readOnlyHint: true },
+    async run(env, a) {
+      const topic = str(a.topic) ?? "all";
+      if (!(GUIDE_TOPICS as readonly string[]).includes(topic)) throw new ToolError(`unknown topic "${topic}"; topics: ${GUIDE_TOPICS.join(", ")}`);
+      return guide(env, topic as GuideTopic);
     },
   },
 ];
@@ -342,7 +486,7 @@ async function dispatch(env: Env, req: RpcRequest): Promise<object | null> {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: INSTRUCTIONS,
+        instructions: instructions(env),
       });
     }
     case "ping":

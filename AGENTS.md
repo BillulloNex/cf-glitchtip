@@ -12,7 +12,8 @@ Sentry-compatible error + log collector on Cloudflare Workers. Read `README.md` 
 - `src/limiter.ts`: `ProjectLimiter` Durable Object (rate limit, quotas, counters → D1 via alarm)
 - `src/otlp/logs.ts`: OTLP logs protobuf/JSON decoder
 - `src/store/queries.ts` (all reads/admin writes), `src/store/format.ts` (API shapes + compact MCP text)
-- `src/mcp/server.ts`: stateless MCP JSON-RPC server; add tools to `TOOLS`
+- `src/mcp/server.ts`: stateless MCP JSON-RPC server; add tools to `TOOLS`. `src/mcp/guide.ts` is the
+  agent manual (`instructions` + `guide` tool): update it whenever tools, limits or SDK setup change
 - `src/api/routes.ts`: REST API; `src/auth.ts`: admin token + session cookie
 - `migrations/`: D1 schema (add new numbered files; never edit applied ones)
 - `web/`: React + Vite dashboard, three screens only: Home, Project feed, Settings (hand-written CSS

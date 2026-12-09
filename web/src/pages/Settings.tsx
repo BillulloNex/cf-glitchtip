@@ -9,14 +9,15 @@ import { Link, setQuery, useLocation } from "../router";
 import type { ThemeChoice } from "../theme";
 
 const MCP_TOOLS: [string, string][] = [
+  ["guide", "the full manual: add an app, read errors and logs, triage, troubleshoot, limits"],
   ["overview", "open errors, new issues, regressions and per-project counts for a window"],
-  ["list_projects", "projects with DSNs and limits"],
+  ["list_projects / get_project", "projects; one project's DSN, usage, drops and setup snippet"],
+  ["create_project / update_project", "new project with DSN + snippet; limits, retention, ingest on/off"],
   ["list_issues", "grouped errors, filter by project, status, time, text"],
   ["get_issue", "stack trace, breadcrumbs, tags and context of the latest event"],
   ["list_events / get_event", "individual occurrences"],
-  ["search_logs", "full-text log search by project, level, time, trace id"],
+  ["search_logs", "full-text log search by project, level, time window, trace id"],
   ["set_issue_status", "resolve, reopen or ignore one or many errors"],
-  ["create_project", "new project + DSN + setup snippet"],
 ];
 
 export function SettingsPage({ theme, onTheme, onLogout }: { theme: ThemeChoice; onTheme: (c: ThemeChoice) => void; onLogout: () => void }) {

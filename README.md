@@ -201,18 +201,25 @@ url = "https://logs.beenex.company/mcp"
 bearer_token_env_var = "BEELOGS_TOKEN"
 ```
 
-Tools (compact text output, ids first):
+Agents get a short manual in the MCP `instructions` when they connect, and the full one from the `guide`
+tool (topics `start`, `add_app`, `check`, `triage`, `troubleshoot`, `limits`, `all`), so an agent can
+onboard an app, read errors and logs, and triage without this README. Tools (compact text output, ids first):
 
 | Tool | Purpose |
 | --- | --- |
+| `guide(topic?)` | The agent manual: concepts, per-platform SDK setup, search syntax, triage, troubleshooting, limits |
 | `overview(since="24h")` | Open errors, new issues, regressions, per-project counts and drops, top issues |
 | `list_projects()` | Projects, DSNs, limits |
+| `get_project(project, platform?)` | DSN, ingest state, limits, retention, usage, last-24h counts, drops, setup snippet |
+| `create_project(name, platform)` | Onboard an app; returns DSN + snippet + next steps |
+| `update_project(project, active?, rate_limit_per_min?, daily_quota_items?, daily_quota_mb?, log_retention_days?, event_retention_days?, platform?, reset_quota_today?)` | Limits, retention, ingest on/off |
 | `list_issues(project?, status?, since?, sort?, query?, limit?)` | Grouped issues (default: unresolved, newest) |
 | `get_issue(id)` | Issue + latest event: exception chain, in-app frames with source context, breadcrumbs, tags, contexts |
 | `list_events(issue_id)` / `get_event(id)` | Individual events |
-| `search_logs(query?, project?, level?, since?, trace_id?, limit?)` | FTS search; `level: "warn+"` = warn and above |
+| `search_logs(query?, project?, level?, since?, until?, trace_id?, limit?)` | FTS search; `level: "warn+"` = warn and above |
 | `set_issue_status(ids[], status)` | Triage one or many: `resolved`, `unresolved` (reopen) or `ignored` |
-| `create_project(name, platform?)` | Onboard an app; returns DSN + snippet |
+
+The manual lives in `src/mcp/guide.ts`; keep it in step when tools, limits or setup change.
 
 ## Limits
 

@@ -121,15 +121,25 @@ sentry_sdk.logger.info("job finished", attributes={"job": "nightly"})`,
       install: "npm install @sentry/cloudflare   # needs compatibility_flags: [\"nodejs_als\"] or [\"nodejs_compat\"]",
       code: `import * as Sentry from "@sentry/cloudflare";
 
-export default Sentry.withSentry(
-  (env: Env) => ({ dsn: "${dsn}", environment: "production", enableLogs: true }),
-  {
-    async fetch(request, env, ctx) {
-      Sentry.logger.info("request", { path: new URL(request.url).pathname });
-      return new Response("ok");
-    },
-  } satisfies ExportedHandler<Env>,
-);`,
+// One options callback for the Worker and its Durable Objects.
+const sentry = (env: Env) => ({
+  dsn: "${dsn}",
+  environment: "production",
+  enableLogs: true,
+  // Every console.* call becomes a BeeLogs log line:
+  integrations: [Sentry.consoleLoggingIntegration({ levels: ["log", "info", "warn", "error"] })],
+});
+
+// Wraps fetch, scheduled (cron) and queue handlers. A Hono app works too: Sentry.withSentry(sentry, app)
+export default Sentry.withSentry(sentry, {
+  async fetch(request, env, ctx) {
+    return new Response("ok");
+  },
+} satisfies ExportedHandler<Env>);
+
+// Durable Objects: export const MyObject = Sentry.instrumentDurableObjectWithSentry(sentry, MyObjectBase);
+// Hono turns route errors into 500s before Sentry sees them, so report them in onError:
+// app.onError((err, c) => { Sentry.captureException(err); return c.text("Internal error", 500); });`,
     },
     {
       id: "otlp",
